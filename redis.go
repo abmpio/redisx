@@ -15,6 +15,7 @@ type IRedisService interface {
 	IRedisStringService
 	IRedisHashService
 	IRedisSetService
+	IRedisPipelineService
 }
 
 type redisService struct {
@@ -22,6 +23,7 @@ type redisService struct {
 	IRedisStringService
 	IRedisHashService
 	IRedisSetService
+	IRedisPipelineService
 }
 
 var _ IRedisService = (*redisService)(nil)
@@ -29,10 +31,11 @@ var _ IRedisService = (*redisService)(nil)
 // new一个IRedisService
 func NewRedisService(options *RedisOptions) IRedisService {
 	s := &redisService{
-		IRedisKeyService:    NewRedisKeyService(options),
-		IRedisStringService: NewRedisStringService(options),
-		IRedisHashService:   NewRedisHashService(options),
-		IRedisSetService:    NewRedisSetService(options),
+		IRedisKeyService:      NewRedisKeyService(options),
+		IRedisStringService:   NewRedisStringService(options),
+		IRedisHashService:     NewRedisHashService(options),
+		IRedisSetService:      NewRedisSetService(options),
+		IRedisPipelineService: NewRedisPipelineService(options),
 	}
 	return s
 }
