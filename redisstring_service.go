@@ -2,6 +2,12 @@ package redis
 
 import "github.com/go-redis/redis/v8"
 
+// RedisStringSetItem 用于 StringMSet 的有序批量写入，调用方通过 slice 顺序决定 Redis SET 顺序。
+type RedisStringSetItem struct {
+	Key   string
+	Value interface{}
+}
+
 type IRedisStringService interface {
 	//获取key值
 	StringGet(key string, opts ...RedisValueOption) IRedisValue
@@ -9,6 +15,12 @@ type IRedisStringService interface {
 	StringMGet(opts []RedisValueOption, keys ...string) (map[string]IRedisValue, error)
 	//设置值
 	StringSet(key string, value interface{}, opts ...RedisValueOption) error
+	//批量设置值，内部按 values 顺序使用 pipeline 执行多条 SET，语义与 StringSet 保持一致。
+	//注意：这里不是 Redis 原生命令 MSET，写入顺序由 values 的 slice 顺序决定。
+	StringMSet(values []RedisStringSetItem, opts ...RedisValueOption) error
+	//事务批量设置值，内部按 values 顺序使用 TxPipeline(MULTI/EXEC) 执行多条 SET。
+	//注意：Redis 事务保证服务端按队列执行，但不是业务层回滚事务。
+	StringMSetTx(values []RedisStringSetItem, opts ...RedisValueOption) error
 
 	//自增id
 	KeyIncr(key string, opts ...RedisValueOption) (int64, error)
@@ -97,6 +109,54 @@ func (s *RedisStringService) StringSet(key string, value interface{}, opts ...Re
 		ttl = *options.ttl
 	}
 	return s.options.client.Set(options.ctx, options.appendKeyPrefix(key), data, ttl).Err()
+}
+
+func (s *RedisStringService) StringMSet(values []RedisStringSetItem, opts ...RedisValueOption) error {
+	return s.stringMSet(values, false, opts...)
+}
+
+func (s *RedisStringService) StringMSetTx(values []RedisStringSetItem, opts ...RedisValueOption) error {
+	return s.stringMSet(values, true, opts...)
+}
+
+func (s *RedisStringService) stringMSet(values []RedisStringSetItem, useTxPipeline bool, opts ...RedisValueOption) error {
+	if len(values) <= 0 {
+		return nil
+	}
+
+	options := s.options.createRedisValueOptions()
+	options.applyOption(opts...)
+
+	// 先按入参顺序完成所有 marshal，避免部分 key 已进入 pipeline 后才发现编码失败。
+	handledValues := make([]RedisStringSetItem, 0, len(values))
+	for _, item := range values {
+		data, err := options.marshal(item.Value)
+		if err != nil {
+			return err
+		}
+		handledValues = append(handledValues, RedisStringSetItem{
+			Key:   item.Key,
+			Value: data,
+		})
+	}
+
+	//有效期
+	ttl := Redis_NoExpiration_TTL
+	if options.ttl != nil {
+		ttl = *options.ttl
+	}
+
+	var pipe redis.Pipeliner
+	if useTxPipeline {
+		pipe = s.options.client.TxPipeline()
+	} else {
+		pipe = s.options.client.Pipeline()
+	}
+	for _, item := range handledValues {
+		pipe.Set(options.ctx, options.appendKeyPrefix(item.Key), item.Value, ttl)
+	}
+	_, err := pipe.Exec(options.ctx)
+	return err
 }
 
 func (s *RedisStringService) KeyIncr(key string, opts ...RedisValueOption) (int64, error) {
