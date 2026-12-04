@@ -9,6 +9,8 @@ import (
 // 对redis中的key进行操作的接口
 type IRedisKeyService interface {
 	GetRedisClient() *redis.Client
+	// get redis options
+	GetRedisOptions() *RedisOptions
 
 	//搜索符合pattern的key列表
 	Keys(keyPattern string, opts ...RedisValueOption) ([]string, error)
@@ -35,8 +37,17 @@ func NewRedisKeyService(options *RedisOptions) *RedisKeyService {
 	}
 }
 
+// #region IRedisKeyService Members
+
 func (s *RedisKeyService) GetRedisClient() *redis.Client {
+	if s.options == nil || s.options.client == nil {
+		return nil
+	}
 	return s.options.client
+}
+
+func (s *RedisKeyService) GetRedisOptions() *RedisOptions {
+	return s.options
 }
 
 // 搜索符合pattern的key列表
@@ -107,6 +118,8 @@ func (s *RedisKeyService) KeyTimeToLive(key string, opts ...RedisValueOption) *t
 	}
 	return &ttl
 }
+
+// #endregion
 
 func (s *RedisKeyService) appendKeyPrefix(key string, options *RedisValueOptions) string {
 	if !options.withoutPrefixKey {
